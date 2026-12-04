@@ -76,6 +76,20 @@ Import the module that declares them in the app factory (any time before the fir
 - Keep the routes off the public side: the reverse proxy must deny `/<app>/api/internal`.
 - Tests: the `internal_client` fixture sends the token; `attention.reset()` forgets the registration (it is per process).
 
+### Your own internal routes
+
+An app's other `/api/internal/<name>` routes stay behind the login guard unless the app exempts them and checks the
+token itself:
+
+```python
+from kami_flask import auth, internal
+
+bp = Blueprint("hub_internal", __name__, url_prefix="/api/internal/notifications")
+bp.before_request(internal.require_internal_token)   # 404 without INTERNAL_TOKEN, 401 for a wrong Bearer
+app.register_blueprint(bp)
+auth.exempt(app, "/api/internal/notifications")      # per app, before the first request
+```
+
 ## kami_flask.claude_runner
 
 Client for the platform's internal Claude runner: one service that runs headless Claude Code **without tools** and returns

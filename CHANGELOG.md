@@ -6,6 +6,17 @@ Release: move **Unreleased** to a dated version, bump `pyproject.toml` and
 
 ## Unreleased
 
+## 0.6.0 (2026-12-04)
+
+- `auth.exempt(app, prefix)`: an app registers its own login-exempt subtree under `/api/internal/<name>` (Pulse's
+  `/api/internal/notifications`). The list is per app (`KamiApp.exempt_prefixes`), `/api/internal/attention` is
+  pre-registered, the guard matches the prefix or `prefix + "/"`, a prefix outside `/api/internal/<name>` raises
+  `ValueError`, a repeat is a no-op, and a call after the first request raises `RuntimeError`. The module tuple
+  `auth.EXEMPT_PREFIXES` is now only the default.
+- `kami_flask.internal.require_internal_token()`: the Bearer `INTERNAL_TOKEN` check for internal routes, to use in a
+  blueprint's `before_request` (JSON 404 without a token, JSON 401 for a missing or wrong one, constant-time). The
+  attention routes use it after their provider check.
+
 ## 0.5.0 (2026-11-27)
 
 - `kami_flask.attention`: one `@attention.provider` (and optionally `@attention.ack_handler`) gives an app

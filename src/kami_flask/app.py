@@ -45,6 +45,8 @@ class KamiApp:
         self.ready_check = ready_check
         self.error_hooks: list[Callable[[Exception], Any]] = []
         self.throttle = auth.LoginThrottle()
+        # Login-exempt subtrees of this app (auth.exempt adds more; the guard reads this list per request).
+        self.exempt_prefixes: list[str] = list(auth.EXEMPT_PREFIXES)
 
         fmt = settings.log_format or ("json" if settings.is_production else "text")
         logs.setup_logging(name, fmt, settings.log_level)

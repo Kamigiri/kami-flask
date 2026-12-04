@@ -23,9 +23,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from flask import Blueprint, Flask, abort, current_app, jsonify, request
+from flask import Blueprint, Flask, abort, jsonify
 
-from .auth import same
+from .internal import require_internal_token
 
 PREFIX = "/api/internal/attention"
 SEVERITIES = ("info", "warn", "urgent")
@@ -117,12 +117,9 @@ def warn_if_off(app: Flask) -> None:
 
 @bp.before_request
 def _require_internal_token():
-    token = current_app.extensions["kami"].settings.internal_token
-    if not _provider or not token:
+    if not _provider:
         abort(404)
-    if not same(request.headers.get("Authorization", ""), f"Bearer {token}"):
-        return jsonify({"error": "Not authenticated"}), 401
-    return None
+    return require_internal_token()
 
 
 @bp.get("")

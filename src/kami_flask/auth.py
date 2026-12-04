@@ -1,7 +1,7 @@
 """Single-user authentication: session cookie for the web app, optional Bearer token.
 
-Every /api endpoint is protected; only the paths in ``OPEN_PATHS`` stay open, and the subtrees in
-``EXEMPT_PREFIXES`` guard themselves. Cookie-authed
+Every /api endpoint is protected; only the paths in ``OPEN_PATHS`` stay open, and the subtrees registered with
+:func:`exempt` (per app; ``/api/internal/attention`` is pre-registered) guard themselves. Cookie-authed
 mutations must send ``X-Requested-With: XMLHttpRequest`` (CSRF hardening: a cross-site
 form cannot set that header). Static SPA files are not under /api and stay public, so the
 login screen can load.
@@ -10,6 +10,7 @@ login screen can load.
 from __future__ import annotations
 
 import hmac
+import re
 import threading
 import time
 from collections import defaultdict
@@ -21,8 +22,11 @@ if TYPE_CHECKING:
     from .app import KamiApp
 
 OPEN_PATHS = {"/api/health", "/api/ready", "/api/version", "/api/auth/login"}
-# Subtrees that skip the login because they check their own credential (kami_flask.attention: INTERNAL_TOKEN).
+# Subtrees every app starts with that skip the login because they check their own credential
+# (kami_flask.attention: INTERNAL_TOKEN). More are added per app with ``exempt(app, prefix)``.
 EXEMPT_PREFIXES = ("/api/internal/attention",)
+INTERNAL_ROOT = "/api/internal/"
+_PREFIX_RE = re.compile(r"^/api/internal/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*$")
 MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 THROTTLE_WINDOW_SEC = 300
 THROTTLE_MAX_FAILURES = 5
@@ -84,13 +88,33 @@ class LoginThrottle:
             self._failures.clear()
 
 
+def exempt(app: Flask, prefix: str) -> None:
+    """Let the subtree ``prefix`` skip the login guard; its routes must check their own credential.
+
+    Only ``/api/internal/<something>`` is accepted (``ValueError`` otherwise). The list is per app, so test apps do
+    not leak into each other. Idempotent. Register it while building the app: after the first request it raises
+    ``RuntimeError``.
+    """
+    if not isinstance(prefix, str) or not _PREFIX_RE.match(prefix) or ".." in prefix.split("/"):
+        raise ValueError(f"exempt prefix must look like /api/internal/<name>, got {prefix!r}")
+    if getattr(app, "_got_first_request", False):
+        raise RuntimeError("auth.exempt() must be called before the app serves its first request")
+    prefixes: list[str] = app.extensions["kami"].exempt_prefixes
+    if prefix not in prefixes:
+        prefixes.append(prefix)
+
+
+def is_exempt(path: str, prefixes: list[str] | tuple[str, ...]) -> bool:
+    return any(path == prefix or path.startswith(prefix + "/") for prefix in prefixes)
+
+
 def init(app: Flask) -> None:
     @app.before_request
     def _require_auth():
         path = request.path
         if not path.startswith("/api") or path in OPEN_PATHS:
             return None
-        if any(path == prefix or path.startswith(prefix + "/") for prefix in EXEMPT_PREFIXES):
+        if is_exempt(path, _kami().exempt_prefixes):
             return None
 
         gateway = gateway_user()
