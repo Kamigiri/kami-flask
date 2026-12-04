@@ -81,6 +81,7 @@ def test_prefix_boundary():
         "/api/internal/a/",
         "/api/internal//a",
         "/api/internal/../auth",
+        "/api/internal/.",
         "api/internal/a",
         None,
     ],

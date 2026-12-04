@@ -15,7 +15,8 @@ Release: move **Unreleased** to a dated version, bump `pyproject.toml` and
   `auth.EXEMPT_PREFIXES` is now only the default.
 - `kami_flask.internal.require_internal_token()`: the Bearer `INTERNAL_TOKEN` check for internal routes, to use in a
   blueprint's `before_request` (JSON 404 without a token, JSON 401 for a missing or wrong one, constant-time). The
-  attention routes use it after their provider check.
+  attention routes use it after their provider check, so without a token they now answer that JSON 404 body
+  (`{"error": "Not Found"}`) instead of the generic one; the status is unchanged.
 
 ## 0.5.0 (2026-11-27)
 

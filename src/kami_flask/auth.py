@@ -25,7 +25,6 @@ OPEN_PATHS = {"/api/health", "/api/ready", "/api/version", "/api/auth/login"}
 # Subtrees every app starts with that skip the login because they check their own credential
 # (kami_flask.attention: INTERNAL_TOKEN). More are added per app with ``exempt(app, prefix)``.
 EXEMPT_PREFIXES = ("/api/internal/attention",)
-INTERNAL_ROOT = "/api/internal/"
 _PREFIX_RE = re.compile(r"^/api/internal/[A-Za-z0-9._~-]+(/[A-Za-z0-9._~-]+)*$")
 MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 THROTTLE_WINDOW_SEC = 300
@@ -95,7 +94,7 @@ def exempt(app: Flask, prefix: str) -> None:
     not leak into each other. Idempotent. Register it while building the app: after the first request it raises
     ``RuntimeError``.
     """
-    if not isinstance(prefix, str) or not _PREFIX_RE.match(prefix) or ".." in prefix.split("/"):
+    if not isinstance(prefix, str) or not _PREFIX_RE.match(prefix) or {".", ".."} & set(prefix.split("/")):
         raise ValueError(f"exempt prefix must look like /api/internal/<name>, got {prefix!r}")
     if getattr(app, "_got_first_request", False):
         raise RuntimeError("auth.exempt() must be called before the app serves its first request")
