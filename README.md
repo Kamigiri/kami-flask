@@ -110,6 +110,21 @@ result.ok, result.output, result.error, result.retryable, result.limits
 - `client` must be the name the token was issued for. `output` is model output: validate it again before using it.
 - Tests: `FakeRunner(RunResult(...), ...)` answers in order (the last one repeats) and records `calls`.
 
+## kami_flask.db
+
+```python
+from kami_flask.db import configure_engine
+
+db.init_app(app)                  # or: engine = create_engine(...)
+with app.app_context():
+    configure_engine(db.engine)   # once, before the first connection; foreign_keys=False to opt out
+```
+
+On SQLite every connection gets WAL, a 30 s busy timeout, enforced foreign keys and `synchronous=NORMAL`; on any other
+dialect nothing happens. The first connection logs `sqlite: journal_mode=wal ...`. WAL keeps `<db>-wal` and `<db>-shm` next to
+the file: back it up with SQLite's backup API, never with a plain copy. A power cut can lose the last commits (a process
+crash cannot), so an app with `kami_flask.sync` then needs `sync.force_resync()`, as after a restore.
+
 ## kami_flask.sync (optional, `kami-flask[sync]`)
 
 The offline-first sync server for apps with an Android client (extracted from tasks in 0.3). SQLite only, and

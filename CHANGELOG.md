@@ -6,6 +6,16 @@ Release: move **Unreleased** to a dated version, bump `pyproject.toml` and
 
 ## Unreleased
 
+## 0.7.0 (2026-12-13)
+
+- `kami_flask.db.configure_engine(engine, foreign_keys=True)`: on SQLite every new connection gets `journal_mode=WAL`,
+  `busy_timeout=30000`, `foreign_keys=ON` (opt-out: `foreign_keys=False`) and, once in WAL mode, `synchronous=NORMAL`; a
+  no-op on other dialects. The first connection logs the result (`kami.db`). Needs SQLAlchemy in the app.
+  Before you turn it on: WAL keeps `<db>-wal` and `<db>-shm` next to the database (copy it with SQLite's backup API,
+  remove both files before you put a restored copy in place), and enforced foreign keys reject deletes that used to
+  leave dangling ids behind. `synchronous=NORMAL` can lose the last commits in a power cut (not in a process crash): an
+  app with `kami_flask.sync` then needs a `force_resync()`, as after a restore.
+
 ## 0.6.0 (2026-12-04)
 
 - `auth.exempt(app, prefix)`: an app registers its own login-exempt subtree under `/api/internal/<name>` (Pulse's
