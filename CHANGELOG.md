@@ -6,6 +6,26 @@ Release: move **Unreleased** to a dated version, bump `pyproject.toml` and
 
 ## Unreleased
 
+## 0.8.0 (2026-12-13)
+
+Foundations for moving the apps to Postgres (`kami-postgres`, one database per app). No behaviour change for an app that
+stays on SQLite.
+
+- `kami_flask.db` is a package now (`from kami_flask.db import configure_engine` is unchanged):
+  - `database_url(default_sqlite_path)`: `DATABASE_URL`, else SQLite at the given path; `postgres://` and
+    `postgresql://` become `postgresql+psycopg://`.
+  - `engine_options(url)`: Postgres gets a pool of 5 (+5 overflow), `pool_pre_ping` and a 30-minute recycle; SQLite `{}`.
+  - `insert(bind, table)`: the dialect's `insert()` with `on_conflict_*` (SQLite and Postgres).
+  - `upgrade_or_stamp(engine, baseline_rev, script_location)`: Alembic to `head` on startup; a database with tables but
+    no `alembic_version` is stamped at the baseline first. Advisory lock on Postgres.
+  - `ALEMBIC_TEMPLATE` (`env.py`, `alembic.ini`, `script.py.mako`) and `kami_flask.db.migrations.run_migrations`.
+  - `python -m kami_flask.db.copy`: SQLite to Postgres copy in foreign-key order with type conversion, sequence reset
+    and row-count check; sync state, `change_seq`, `uid` and tombstones are kept.
+- `kami_flask.sync` runs on Postgres: the tombstone upsert and the applied-ops insert go through `kami_flask.db.insert`,
+  `prune` uses `CASE` instead of SQLite's two-argument `MAX`. Same `change_seq` semantics and flush stamping.
+- New extras: `kami-flask[db]` (Alembic), `kami-flask[postgres]` (psycopg 3). CI runs the database and sync tests on
+  SQLite and on a `postgres:17` service.
+
 ## 0.7.0 (2026-12-13)
 
 - `kami_flask.db.configure_engine(engine, foreign_keys=True)`: on SQLite every new connection gets `journal_mode=WAL`,

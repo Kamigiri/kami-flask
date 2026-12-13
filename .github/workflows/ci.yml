@@ -16,6 +16,20 @@ jobs:
     strategy:
       matrix:
         python: ['3.12', '3.14']
+    # The database tests run on SQLite and, through KAMI_TEST_PG_URL, on Postgres 17 (what kami-postgres runs).
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: kami
+          POSTGRES_PASSWORD: kami
+          POSTGRES_DB: kami_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U kami -d kami_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      KAMI_TEST_PG_URL: postgresql+psycopg://kami:kami@localhost:5432/kami_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -23,7 +37,10 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: pip install -e '.[dev]'
       - run: ruff check .
-      - run: python -m pytest -q
+      - run: python -m pytest -q -rs | tee pytest.out
+        shell: bash  # -eo pipefail: a failing pytest fails the step despite tee
+      - name: No database test may be skipped in CI
+        run: "! grep -q 'KAMI_TEST_PG_URL is not set' pytest.out"
 
   release:
     needs: test

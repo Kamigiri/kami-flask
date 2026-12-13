@@ -125,6 +125,41 @@ dialect nothing happens. The first connection logs `sqlite: journal_mode=wal ...
 the file: back it up with SQLite's backup API, never with a plain copy. A power cut can lose the last commits (a process
 crash cannot), so an app with `kami_flask.sync` then needs `sync.force_resync()`, as after a restore.
 
+### Postgres: URL, pool, Alembic (`kami-flask[db,postgres]`)
+
+```python
+from kami_flask.db import configure_engine, database_url, engine_options, upgrade_or_stamp
+
+url = database_url(basedir / "data" / "app.db")       # DATABASE_URL, else the SQLite file; postgres:// -> psycopg 3
+app.config["SQLALCHEMY_DATABASE_URI"] = url
+app.config["SQLALCHEMY_ENGINE_OPTIONS"] = engine_options(url)   # Postgres: pool 5 + 5, pre_ping, recycle 30 min
+db.init_app(app)
+with app.app_context():
+    configure_engine(db.engine)
+    upgrade_or_stamp(db.engine, "0001", basedir / "migrations")  # in place of create_all / ALTER code
+```
+
+- **Alembic:** copy `kami_flask/db/alembic_template/` (`kami_flask.db.ALEMBIC_TEMPLATE`) to `backend/migrations/`, edit the
+  one import in `env.py` (the app's `db` or `Base`), then write the baseline: `DATABASE_URL=<empty scratch database>
+  alembic -c migrations/alembic.ini revision --autogenerate -m baseline` and review it. `upgrade_or_stamp` stamps a database
+  that has the app's tables but no `alembic_version` at the baseline (so it joins without a rebuild) and then upgrades to
+  `head`; on Postgres an advisory lock keeps two starting processes apart. SQLite revisions run in batch mode.
+- **Upserts:** `kami_flask.db.insert(conn, table)` is the dialect's `insert()` with `on_conflict_do_nothing` /
+  `on_conflict_do_update` (SQLite and Postgres). `kami_flask.sync` uses it, so the sync tables work on both.
+- **Copy SQLite to Postgres:** with the app stopped and the target migrated (`upgrade head`):
+
+  ```
+  python -m kami_flask.db.copy --source sqlite:////data/app.db --target postgresql+psycopg://app:<pw>@kami-postgres/app
+  ```
+
+  One transaction, parents before children, batches of 1000. Converts by the target column type (0/1 to booleans, text
+  timestamps and dates, JSON text to JSON/JSONB) and copies everything else as it is: ids, `uid`, `change_seq`,
+  `sync_state`, tombstones and applied ops, so phones carry on from their cursor. Moves every sequence past the highest
+  id and compares row counts (a difference rolls everything back, exit 1). Refuses (exit 2, nothing written) a target
+  table with rows, a source table the target lacks (`--skip <table>` to leave one out) and a source column the target
+  lacks. `sqlite_*`, FTS5 tables and `alembic_version` are never copied. Run `PRAGMA foreign_key_check` on the source
+  first: Postgres rejects rows that point nowhere.
+
 ## kami_flask.sync (optional, `kami-flask[sync]`)
 
 The offline-first sync server for apps with an Android client (extracted from tasks in 0.3). SQLite only, and

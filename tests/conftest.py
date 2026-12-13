@@ -1,3 +1,5 @@
+import os
+
 import pytest
 from flask import Blueprint, abort, jsonify
 
@@ -46,6 +48,27 @@ def make_app(tmp_path=None, **overrides):
         (dist / "main-ABC.js").write_text("console.log(1)")
         kami.serve_spa(dist)
     return kami
+
+
+# The database tests run on SQLite always and on Postgres when KAMI_TEST_PG_URL names an empty scratch database
+# (CI: a postgres:17 service). Tests that take `database_url` run once per dialect.
+PG_URL = os.environ.get("KAMI_TEST_PG_URL", "").strip()
+
+
+@pytest.fixture(params=["sqlite", "postgresql"])
+def database_url(request):
+    if request.param == "sqlite":
+        return "sqlite://"
+    if not PG_URL:
+        pytest.skip("KAMI_TEST_PG_URL is not set")
+    return PG_URL
+
+
+@pytest.fixture
+def pg_url():
+    if not PG_URL:
+        pytest.skip("KAMI_TEST_PG_URL is not set")
+    return PG_URL
 
 
 @pytest.fixture

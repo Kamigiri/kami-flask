@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kami-flask"
-version = "0.7.0"
+version = "0.8.0"
 description = "Shared Flask backend framework for the Kamigiri apps: auth, health, logs, metrics, jobs."
 readme = "README.md"
 license = "MIT"
@@ -17,7 +17,11 @@ dependencies = [
 
 [project.optional-dependencies]
 sync = ["Flask-SQLAlchemy>=3.1", "SQLAlchemy>=2.0"]
-dev = ["pytest>=8", "ruff==0.14.0", "Flask-SQLAlchemy>=3.1", "SQLAlchemy>=2.0"]
+db = ["SQLAlchemy>=2.0", "alembic>=1.16"]
+postgres = ["SQLAlchemy>=2.0", "psycopg[binary]>=3.2"]
+dev = [
+    "pytest>=8", "ruff==0.14.0", "Flask-SQLAlchemy>=3.1", "SQLAlchemy>=2.0", "alembic>=1.16", "psycopg[binary]>=3.2",
+]
 
 [project.urls]
 Repository = "https://github.com/Kamigiri/kami-flask"
@@ -28,6 +32,9 @@ kami_flask = "kami_flask.testing"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"kami_flask.db" = ["alembic_template/*", "alembic_template/versions/.gitkeep"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

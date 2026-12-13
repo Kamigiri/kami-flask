@@ -3,7 +3,8 @@
 Two ways in: ``register(db, spec)`` for Flask-SQLAlchemy and ``register_sqlalchemy(base, session, spec, bind=...)``
 for plain SQLAlchemy.
 
-Everything here is SQLite-flavoured raw SQL on the bookkeeping tables (RETURNING, ON CONFLICT, INSERT OR IGNORE).
+The SQL on the bookkeeping tables runs on SQLite and Postgres alike: plain statements plus `RETURNING` (both have
+it), and the upserts through the dialect's ``insert().on_conflict_*`` (``kami_flask.db.insert``).
 Never use bulk ``query.update()`` / ``query.delete()`` on a synced model: it skips the flush listener.
 """
 
@@ -20,6 +21,7 @@ from sqlalchemy import event, inspect, text
 from sqlalchemy.orm import MANYTOONE, Session, sessionmaker
 from sqlalchemy.orm.attributes import set_committed_value
 
+from ..db import insert as dialect_insert
 from .models import PLAIN_MODELS, models_for, plain_metadata, utcnow
 from .spec import OP_ID_RE, Entity, Rejected, SyncSpec
 
@@ -201,20 +203,26 @@ class Sync:
         seq = conn.execute(
             text("UPDATE sync_state SET last_seq = last_seq + 1 WHERE id = 1 RETURNING last_seq")
         ).scalar()
-        if seq is None:
-            conn.execute(text("INSERT INTO sync_state (id, last_seq, pruned_below) VALUES (1, 1, 0)"))
-            seq = 1
+        if seq is None:  # the first stamp ever; two first writers at once must not collide on Postgres
+            conn.execute(
+                dialect_insert(conn, self.models.SyncState.__table__)
+                .values(id=1, last_seq=0, pruned_below=0)
+                .on_conflict_do_nothing(index_elements=["id"])
+            )
+            seq = conn.execute(
+                text("UPDATE sync_state SET last_seq = last_seq + 1 WHERE id = 1 RETURNING last_seq")
+            ).scalar()
         return seq
 
-    @staticmethod
-    def _tombstone(conn, entity: str, entity_id: str, seq: int) -> None:
+    def _tombstone(self, conn, entity: str, entity_id: str, seq: int) -> None:
+        stmt = dialect_insert(conn, self.models.Tombstone.__table__).values(
+            entity=entity, id=entity_id, change_seq=seq, deleted_at=utcnow()
+        )
         conn.execute(
-            text(
-                "INSERT INTO tombstones (entity, id, change_seq, deleted_at) VALUES (:e, :i, :s, :d) "
-                "ON CONFLICT (entity, id) DO UPDATE SET change_seq = excluded.change_seq, "
-                "deleted_at = excluded.deleted_at"
-            ),
-            {"e": entity, "i": entity_id, "s": seq, "d": utcnow()},
+            stmt.on_conflict_do_update(
+                index_elements=["entity", "id"],
+                set_={"change_seq": stmt.excluded.change_seq, "deleted_at": stmt.excluded.deleted_at},
+            )
         )
 
     def stamp(self, session: Session, obj: object) -> int | None:
@@ -339,7 +347,11 @@ class Sync:
                 break
             highest = rows[-1].change_seq
             raised = conn.execute(
-                text("UPDATE sync_state SET pruned_below = MAX(pruned_below, :h) WHERE id = 1"), {"h": highest}
+                text(
+                    "UPDATE sync_state SET pruned_below = CASE WHEN pruned_below < :h THEN :h ELSE pruned_below END "
+                    "WHERE id = 1"
+                ),
+                {"h": highest},
             ).rowcount
             if raised == 0:
                 conn.execute(
@@ -396,8 +408,9 @@ class Sync:
         """Rows changed after `since`, every entity and the tombstones merged in seq order, cut at `limit`.
 
         The cursor means "the client has everything up to here". The reads are capped at the `last_seq` read
-        first: SQLite has one writer and stamps in commit order, so every seq up to it is committed and none can
-        appear later behind the cursor. The last page returns `last_seq` itself, so a cursor never ends below
+        first: seqs are handed out in commit order (SQLite has one writer; on Postgres `next_seq`'s UPDATE locks the
+        `sync_state` row until the transaction ends), so every seq up to it is committed and none can appear later
+        behind the cursor. The last page returns `last_seq` itself, so a cursor never ends below
         `pruned_below` (which would 410 forever after a prune or force_resync).
         """
         spec = self.spec
@@ -542,9 +555,11 @@ class Sync:
                     text("UPDATE tombstones SET change_seq = :s WHERE entity = :e AND id = :i"),
                     {"s": seq, "e": entity.name, "i": ident},
                 )
-        session.execute(
-            text("INSERT OR IGNORE INTO applied_ops (op_id, applied_at) VALUES (:o, :t)"),
-            {"o": op_id, "t": utcnow()},
+        conn = session.connection()
+        conn.execute(
+            dialect_insert(conn, self.models.AppliedOp.__table__)
+            .values(op_id=op_id, applied_at=utcnow())
+            .on_conflict_do_nothing(index_elements=["op_id"])
         )
         session.commit()
 

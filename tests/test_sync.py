@@ -122,9 +122,9 @@ sync = register(db, SPEC)
 
 
 @pytest.fixture()
-def app():
+def app(database_url):
     app = Flask(__name__)
-    app.config.update(SQLALCHEMY_DATABASE_URI="sqlite://", TESTING=True)
+    app.config.update(SQLALCHEMY_DATABASE_URI=database_url, TESTING=True)
     db.init_app(app)
     sync.init_app(app)
 
@@ -137,10 +137,12 @@ def app():
         return jsonify(sync.apply_mutations(request.get_json(silent=True)))
 
     with app.app_context():
+        db.drop_all()  # Postgres: a scratch database that outlives the test
         db.create_all()
         yield app
         db.session.remove()
         db.drop_all()
+        db.engine.dispose()
 
 
 def mut(entity, op, ident, fields=None, op_id=None):
@@ -211,7 +213,10 @@ def test_deleting_a_parent_tombstones_children_that_were_not_loaded(app):
     db.session.commit()
     box_id, item_id = box.id, item.id
     db.session.delete(db.session.get(Box, box_id))  # the item is not in the session: tombstone_children asks the DB
-    db.session.execute(text("PRAGMA foreign_keys=OFF"))
+    if db.engine.dialect.name == "postgresql":  # the item stays behind on purpose: no FK check (test role is superuser)
+        db.session.execute(text("SET LOCAL session_replication_role = replica"))
+    else:
+        db.session.execute(text("PRAGMA foreign_keys=OFF"))
     db.session.commit()
     tombs = {(t.entity, t.id) for t in models_for(db).Tombstone.query.all()}
     assert tombs == {("box", box_id), ("item", item_id)}

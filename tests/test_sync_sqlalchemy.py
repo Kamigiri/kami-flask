@@ -31,6 +31,7 @@ from kami_flask.sync import (
     register_sqlalchemy,
     utcnow,
 )
+from kami_flask.sync.models import plain_metadata
 
 Base = declarative_base()
 
@@ -208,10 +209,18 @@ SPEC = SyncSpec(
 
 
 @pytest.fixture()
-def engine():
-    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+def engine(database_url):
+    if database_url.startswith("sqlite"):
+        engine = create_engine(database_url, poolclass=StaticPool, connect_args={"check_same_thread": False})
+    else:
+        engine = create_engine(database_url)
+        plain_metadata.drop_all(engine)  # a scratch database that outlives the test
+        Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)  # before register: the bookkeeping tables still appear
     yield engine
+    if engine.dialect.name == "postgresql":
+        plain_metadata.drop_all(engine)
+        Base.metadata.drop_all(engine)
     engine.dispose()
 
 
