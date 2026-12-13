@@ -38,7 +38,7 @@ class Box(db.Model):
 class Item(db.Model):
     __tablename__ = "items"
     id = db.Column(db.String(32), primary_key=True, default=new_id)
-    box_id = db.Column(db.String(32), db.ForeignKey("boxes.id"), nullable=False)
+    box_id = db.Column(db.String(32), db.ForeignKey("boxes.id", ondelete="CASCADE"), nullable=False)
     label = db.Column(db.String(100), nullable=False)
     change_seq = db.Column(db.Integer, nullable=False, default=0, index=True)
 
@@ -48,7 +48,7 @@ class Part(db.Model):
 
     __tablename__ = "parts"
     id = db.Column(db.Integer, primary_key=True)
-    item_id = db.Column(db.String(32), db.ForeignKey("items.id"), nullable=False)
+    item_id = db.Column(db.String(32), db.ForeignKey("items.id", ondelete="CASCADE"), nullable=False)
     name = db.Column(db.String(100))
     item = db.relationship(Item, backref="parts")
 

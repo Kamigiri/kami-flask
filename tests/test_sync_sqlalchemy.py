@@ -52,7 +52,7 @@ class Tx(Base):
     __tablename__ = "txs"
     id = Column(Integer, primary_key=True)
     uid = Column(String(32), unique=True, default=new_uid)
-    account_id = Column(Integer, ForeignKey("accounts.id"), nullable=False)
+    account_id = Column(Integer, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)
     note = Column(String(100), unique=True)
     amount = Column(Integer, nullable=False, default=0)  # not synced: only the derived `kind` is
     kind = Column(String(10), nullable=False, default="zero")
@@ -73,7 +73,7 @@ class TxTag(Base):
     """Composite wire id '<tx uid>:<tag uid>'."""
 
     __tablename__ = "tx_tags"
-    tx_id = Column(Integer, ForeignKey("txs.id"), primary_key=True)
+    tx_id = Column(Integer, ForeignKey("txs.id", ondelete="CASCADE"), primary_key=True)
     tag_id = Column(Integer, ForeignKey("tags.id"), primary_key=True)
     change_seq = Column(Integer, nullable=False, default=0)
     tx = relationship(Tx, backref="tag_links")
