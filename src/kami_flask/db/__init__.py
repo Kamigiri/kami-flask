@@ -82,6 +82,7 @@ def upgrade_or_stamp(engine: Engine, baseline_rev: str, script_location: str | o
 
     - A database with the app's tables but no `alembic_version` (one made by `create_all` or older ALTER code) is
       stamped at `baseline_rev` first, so it joins Alembic without a rebuild; the revisions after the baseline run.
+      An empty `alembic_version` counts as none: on SQLite a failed first upgrade can leave one behind.
     - An empty database runs every revision from the start; one Alembic already knows runs what is missing.
 
     Call it once `db` exists and the models are imported (the app's `env.py` imports them), e.g. at the end of
@@ -100,7 +101,12 @@ def upgrade_or_stamp(engine: Engine, baseline_rev: str, script_location: str | o
             conn.execute(text("SELECT pg_advisory_xact_lock(hashtext('kami_flask.upgrade_or_stamp'))"))
         config.attributes["connection"] = conn
         names = set(inspect(conn).get_table_names())
-        tables, known = names - {"alembic_version"}, "alembic_version" in names
+        tables = names - {"alembic_version"}
+        known = "alembic_version" in names and conn.scalar(text("SELECT count(*) FROM alembic_version")) > 0
+        if not tables and conn.dialect.name == "sqlite":
+            # sqlite3 commits DDL at once unless a transaction is open. Open one, so a baseline that fails halfway leaves
+            # no tables that the next start would stamp as complete.
+            conn.exec_driver_sql("BEGIN")
         action = "upgrade"
         if tables and not known:
             command.stamp(config, baseline_rev)

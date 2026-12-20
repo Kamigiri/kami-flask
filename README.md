@@ -142,7 +142,7 @@ with app.app_context():
 - **Alembic:** copy `kami_flask/db/alembic_template/` (`kami_flask.db.ALEMBIC_TEMPLATE`) to `backend/migrations/`, edit the
   one import in `env.py` (the app's `db` or `Base`), then write the baseline: `DATABASE_URL=<empty scratch database>
   alembic -c migrations/alembic.ini revision --autogenerate -m baseline` and review it. `upgrade_or_stamp` stamps a database
-  that has the app's tables but no `alembic_version` at the baseline (so it joins without a rebuild) and then upgrades to
+  that has the app's tables but no (or an empty) `alembic_version` at the baseline (so it joins without a rebuild) and then upgrades to
   `head`; on Postgres an advisory lock keeps two starting processes apart. SQLite revisions run in batch mode.
 - **Upserts:** `kami_flask.db.insert(conn, table)` is the dialect's `insert()` with `on_conflict_do_nothing` /
   `on_conflict_do_update` (SQLite and Postgres). `kami_flask.sync` uses it, so the sync tables work on both.

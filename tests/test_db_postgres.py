@@ -208,6 +208,63 @@ def test_existing_tables_without_alembic_are_stamped_at_the_baseline(scratch_eng
     assert _version(scratch_engine) == "0002"
 
 
+def _existing_app_database(engine):
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE things (id INTEGER PRIMARY KEY, name VARCHAR(50))"))
+        conn.execute(text("INSERT INTO things (id, name) VALUES (1, 'kept')"))
+
+
+def _fail_after(source, marker):
+    """The revision `source`, raising right after the line(s) `marker`."""
+    assert marker in source
+    return source.replace(marker, marker + '\n    raise RuntimeError("broken revision")')
+
+
+NOTE_ADDED = 'batch.add_column(sa.Column("note", sa.String(50)))'
+THINGS_CREATED = 'op.create_table("things", sa.Column("id", sa.Integer, primary_key=True), sa.Column("name", sa.String(50)))'
+
+
+def test_a_failed_first_upgrade_of_an_existing_database_can_be_repeated(scratch_engine, migrations):
+    _existing_app_database(scratch_engine)
+    revision = migrations / "versions" / "0002_note.py"
+    revision.write_text(_fail_after(ADD_NOTE, NOTE_ADDED), encoding="utf-8")
+    for _ in range(2):  # the same error on every start, never "table things already exists"
+        with pytest.raises(RuntimeError, match="broken revision"):
+            upgrade_or_stamp(scratch_engine, "0001", migrations)
+        assert _columns(scratch_engine, "things") == {"id", "name"}
+
+    revision.write_text(ADD_NOTE, encoding="utf-8")
+    assert upgrade_or_stamp(scratch_engine, "0001", migrations) == "stamp 0001, upgrade"
+    assert _columns(scratch_engine, "things") == {"id", "name", "note"}
+    assert _version(scratch_engine) == "0002"
+    with scratch_engine.connect() as conn:
+        assert conn.execute(text("SELECT id, name FROM things")).all() == [(1, "kept")]
+
+
+@pytest.mark.parametrize("app_tables", [True, False])
+def test_an_empty_version_table_counts_as_not_stamped(scratch_engine, migrations, app_tables):
+    if app_tables:
+        _existing_app_database(scratch_engine)
+    with scratch_engine.begin() as conn:  # what 0.8.0 left behind on SQLite
+        conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL PRIMARY KEY)"))
+    expected = "stamp 0001, upgrade" if app_tables else "upgrade"  # no tables: every revision runs
+    assert upgrade_or_stamp(scratch_engine, "0001", migrations) == expected
+    assert _columns(scratch_engine, "things") == {"id", "name", "note"}
+    assert _version(scratch_engine) == "0002"
+
+
+def test_a_baseline_that_fails_halfway_leaves_nothing_to_stamp(scratch_engine, migrations):
+    baseline = migrations / "versions" / "0001_baseline.py"
+    baseline.write_text(_fail_after(BASELINE, THINGS_CREATED), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="broken revision"):
+        upgrade_or_stamp(scratch_engine, "0001", migrations)
+    assert inspect(scratch_engine).get_table_names() == []  # else the next start would stamp half a schema
+
+    baseline.write_text(BASELINE, encoding="utf-8")
+    assert upgrade_or_stamp(scratch_engine, "0001", migrations) == "upgrade"
+    assert _version(scratch_engine) == "0002"
+
+
 # ---- copy_sqlite_to_pg ------------------------------------------------------------------------------------------
 
 

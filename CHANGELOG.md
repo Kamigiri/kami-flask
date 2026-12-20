@@ -6,6 +6,15 @@ Release: move **Unreleased** to a dated version, bump `pyproject.toml` and
 
 ## Unreleased
 
+## 0.8.1 (2026-12-20)
+
+- `upgrade_or_stamp`: an existing SQLite database whose first upgrade failed starts again once the cause is fixed. The
+  failure left an empty `alembic_version` table behind, and every later start ran the baseline and stopped with "table …
+  already exists". An empty version table next to app tables now counts as not stamped, which also repairs databases that
+  0.8.0 left in that state.
+- `upgrade_or_stamp`: the first run on an empty SQLite database is one transaction, so a baseline that fails halfway leaves
+  no tables behind.
+
 ## 0.8.0 (2026-12-13)
 
 Foundations for moving the apps to Postgres (`kami-postgres`, one database per app). No behaviour change for an app that
