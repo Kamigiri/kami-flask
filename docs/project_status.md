@@ -1,6 +1,6 @@
 # Project Status: kami-flask
 
-> Last updated: 2026-12-20
+> Last updated: 2026-12-22
 
 ## Now
 
@@ -11,8 +11,9 @@
 
 ## Open
 
-- Finance still sets the pragmas itself and is on 0.5.0: switch it to the helper once KAMI-187 is merged.
+- None known. Finance switched to `configure_engine` and runs on 0.7.0.
 
 ## Next
 
-- Ideas, not scheduled: a migration runner, scoped service tokens (needed by the contracts tracker).
+- Ideas, not scheduled: a migration runner, scoped service tokens.
+
