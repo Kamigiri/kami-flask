@@ -369,6 +369,25 @@ def test_a_paged_pull_after_force_resync_ends(app):
     assert pull_all(c, 1) == ["a", "b", "c"]
 
 
+def test_every_entity_and_the_tombstones_below_the_floor_count(app):
+    c = app.test_client()
+    box, gone = Box(title="a"), Box(title="x")
+    db.session.add_all([box, gone])
+    db.session.commit()
+    db.session.add_all([Item(box_id=box.id, label="i"), Item(box_id=box.id, label="j")])
+    db.session.commit()
+    db.session.delete(gone)
+    db.session.commit()
+    sync.force_resync(db.session)
+
+    page = c.get("/changes?limit=1").get_json()
+
+    assert page["hasMore"] is False
+    assert [b["title"] for b in page["boxes"]] == ["a"]
+    assert sorted(i["label"] for i in page["items"]) == ["i", "j"]
+    assert page["tombstones"] == [{"entity": "box", "id": gone.id}]
+
+
 def test_mutations_statuses_and_duplicates(app):
     c = app.test_client()
     box = Box(title="a")
