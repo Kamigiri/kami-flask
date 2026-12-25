@@ -9,5 +9,5 @@ from .app import KamiApp
 from .jobs import job
 from .settings import Settings, env
 
-__version__ = "0.8.1"
+__version__ = "0.8.2"
 __all__ = ["KamiApp", "Settings", "env", "job", "__version__"]

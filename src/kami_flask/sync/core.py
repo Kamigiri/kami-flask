@@ -411,7 +411,8 @@ class Sync:
         first: seqs are handed out in commit order (SQLite has one writer; on Postgres `next_seq`'s UPDATE locks the
         `sync_state` row until the transaction ends), so every seq up to it is committed and none can appear later
         behind the cursor. The last page returns `last_seq` itself, so a cursor never ends below
-        `pruned_below` (which would 410 forever after a prune or force_resync).
+        `pruned_below` (which would 410 forever after a prune or force_resync). For the same reason the first page of
+        a pull from 0 is never cut below `pruned_below`, so it can be longer than `limit` (even than `max_limit`).
         """
         spec = self.spec
         since = _int_arg(since_raw, "since", 0)
@@ -430,6 +431,14 @@ class Sync:
             )
 
         tables = [(e.model, e) for e in spec.entities] + [(self.models.Tombstone, None)]
+        if not since and pruned_below:
+            # A page that ended below the floor would make the next request a 410, and the pull would start over
+            # for ever. So a pull from 0 takes everything up to the floor at once, and one row beyond it.
+            below = sum(
+                self._query(model).filter(model.change_seq > 0, model.change_seq <= pruned_below).count()
+                for model, _ in tables
+            )
+            limit = max(limit, below + 1)
         merged = sorted(
             [(row.change_seq, entity, row) for model, entity in tables for row in window(model)],
             key=lambda item: item[0],

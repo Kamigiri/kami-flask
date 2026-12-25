@@ -324,6 +324,51 @@ def test_force_resync_jumps_the_counter(app):
     assert c.get("/changes").get_json()["cursor"] == floor  # a full pull ends exactly at the floor
 
 
+def pull_all(client, limit):
+    """Follow the feed from 0 to its end, as a client does. Returns the titles in the order received."""
+    since, titles = 0, []
+    for _ in range(20):
+        response = client.get(f"/changes?since={since}&limit={limit}")
+        assert response.status_code == 200
+        page = response.get_json()
+        titles += [b["title"] for b in page["boxes"]]
+        since = page["cursor"]
+        if not page["hasMore"]:
+            return titles
+    raise AssertionError("the pull never ended")
+
+
+@pytest.mark.parametrize("limit", [1, 2, 3, 4])
+def test_a_paged_pull_from_zero_survives_a_floor_above_its_first_page(app, limit):
+    c = app.test_client()
+    for title in ["a", "b", "c", "gone", "d", "e"]:
+        db.session.add(Box(title=title))
+        db.session.commit()
+    db.session.delete(Box.query.filter_by(title="gone").one())
+    db.session.commit()
+    models_for(db).Tombstone.query.one().deleted_at = utcnow() - timedelta(days=91)
+    db.session.commit()
+    sync.prune(db.session)  # the floor is now above every row
+
+    assert pull_all(c, limit) == ["a", "b", "c", "d", "e"]
+
+    # Rows written after the floor still come in later pages.
+    for title in ["f", "g", "h"]:
+        db.session.add(Box(title=title))
+        db.session.commit()
+    assert pull_all(c, limit) == ["a", "b", "c", "d", "e", "f", "g", "h"]
+
+
+def test_a_paged_pull_after_force_resync_ends(app):
+    c = app.test_client()
+    for title in ["a", "b", "c"]:
+        db.session.add(Box(title=title))
+        db.session.commit()
+    sync.force_resync(db.session)
+
+    assert pull_all(c, 1) == ["a", "b", "c"]
+
+
 def test_mutations_statuses_and_duplicates(app):
     c = app.test_client()
     box = Box(title="a")

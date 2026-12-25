@@ -6,6 +6,12 @@ Release: move **Unreleased** to a dated version, bump `pyproject.toml` and
 
 ## Unreleased
 
+## 0.8.2 (2026-12-25)
+
+- Sync feed: a pull from 0 that needed a second page never ended when the first page stopped below `pruned_below` (after
+  a restore, `force_resync` or a tombstone prune, with more rows than one page): the second page was 410 and the client
+  started over. The first page now reaches past `pruned_below` and can therefore be longer than `limit`.
+
 ## 0.8.1 (2026-12-20)
 
 - `upgrade_or_stamp`: an existing SQLite database whose first upgrade failed starts again once the cause is fixed. The

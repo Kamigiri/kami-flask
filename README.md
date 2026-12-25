@@ -211,7 +211,8 @@ def mutations():
   batch so the client retries (the message is never echoed).
 - **Feed**: entities and tombstones merged in `change_seq` order, `limit` (default 500, max 1000), the cursor
   is capped at the `last_seq` read first, `StaleCursor` (410) when the cursor is below `pruned_below` or ahead
-  of the server.
+  of the server. A pull from 0 is never cut below `pruned_below` (the next page would be 410), so its first page can
+  be longer than `limit`.
 - **Maintenance**: `sync.prune()` (tombstones after 90 days, applied ops after 30; run it daily from a
   `job()`), `sync.force_resync()` (after a restore: every client resyncs from 0). Both commit; pass a session to
   use another one than the app's.
