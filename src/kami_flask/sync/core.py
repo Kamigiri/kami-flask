@@ -81,8 +81,10 @@ def register_sqlalchemy(
     fire in registration order, so each must already be registered (ValueError otherwise).
 
     Idempotent per ``base``: a later call keeps the first spec and listener, takes the new ``session`` and creates
-    the tables on the new ``bind``.
+    the tables on the new ``bind``. The table names are fixed here: a ``spec.table_prefix`` is a ValueError.
     """
+    if spec.table_prefix:
+        raise ValueError("sync: table_prefix needs register(db, spec); register_sqlalchemy has fixed table names")
     if isinstance(session, sessionmaker) or not callable(session):
         raise TypeError("session must be a callable returning the current session, not a sessionmaker or a Session")
     sync = _plain_syncs.get(base)
@@ -163,12 +165,16 @@ def _collections_changed(obj: object, names: tuple[str, ...]) -> bool:
 class Sync:
     def __init__(self, db: Any, spec: SyncSpec) -> None:
         self.db = db
-        self.models = models_for(db)
+        self.models = models_for(db, spec.table_prefix)
         self._setup(spec)
         event.listen(db.session, "before_flush", self._before_flush)
 
     def _setup(self, spec: SyncSpec) -> None:
         self.spec = spec
+        # For the textual SQL below.
+        self._state_table = self.models.SyncState.__table__.name
+        self._tombstone_table = self.models.Tombstone.__table__.name
+        self._ops_table = self.models.AppliedOp.__table__.name
         self._by_model = {e.model: e for e in spec.entities}
         self._by_name = {e.name: e for e in spec.entities}
         self._stamps_parent = {s.model: s for s in spec.stamps_parents}
@@ -200,18 +206,15 @@ class Sync:
     def next_seq(self, session: Session) -> int:
         """Atomically take the next sequence number inside the session's transaction (other threads write too)."""
         conn = session.connection()
-        seq = conn.execute(
-            text("UPDATE sync_state SET last_seq = last_seq + 1 WHERE id = 1 RETURNING last_seq")
-        ).scalar()
+        take = text(f"UPDATE {self._state_table} SET last_seq = last_seq + 1 WHERE id = 1 RETURNING last_seq")
+        seq = conn.execute(take).scalar()
         if seq is None:  # the first stamp ever; two first writers at once must not collide on Postgres
             conn.execute(
                 dialect_insert(conn, self.models.SyncState.__table__)
                 .values(id=1, last_seq=0, pruned_below=0)
                 .on_conflict_do_nothing(index_elements=["id"])
             )
-            seq = conn.execute(
-                text("UPDATE sync_state SET last_seq = last_seq + 1 WHERE id = 1 RETURNING last_seq")
-            ).scalar()
+            seq = conn.execute(take).scalar()
         return seq
 
     def _tombstone(self, conn, entity: str, entity_id: str, seq: int) -> None:
@@ -284,7 +287,8 @@ class Sync:
                 ident = entity.id_of(obj)
                 if ident:  # re-creating a deleted id brings it back
                     conn.execute(
-                        text("DELETE FROM tombstones WHERE entity = :e AND id = :i"), {"e": entity.name, "i": ident}
+                        text(f"DELETE FROM {self._tombstone_table} WHERE entity = :e AND id = :i"),
+                        {"e": entity.name, "i": ident},
                     )
             elif model in self._stamps_parent:
                 stamp_parent(obj)
@@ -338,7 +342,7 @@ class Sync:
         while True:
             rows = conn.execute(
                 text(
-                    "SELECT entity, id, change_seq FROM tombstones WHERE deleted_at < :c "
+                    f"SELECT entity, id, change_seq FROM {self._tombstone_table} WHERE deleted_at < :c "
                     "ORDER BY change_seq LIMIT :n"
                 ),
                 {"c": tomb_cutoff, "n": spec.prune_chunk},
@@ -348,18 +352,20 @@ class Sync:
             highest = rows[-1].change_seq
             raised = conn.execute(
                 text(
-                    "UPDATE sync_state SET pruned_below = CASE WHEN pruned_below < :h THEN :h ELSE pruned_below END "
+                    f"UPDATE {self._state_table} SET pruned_below = CASE WHEN pruned_below < :h THEN :h ELSE pruned_below END "
                     "WHERE id = 1"
                 ),
                 {"h": highest},
             ).rowcount
             if raised == 0:
                 conn.execute(
-                    text("INSERT INTO sync_state (id, last_seq, pruned_below) VALUES (1, :h, :h)"), {"h": highest}
+                    text(f"INSERT INTO {self._state_table} (id, last_seq, pruned_below) VALUES (1, :h, :h)"),
+                    {"h": highest},
                 )
             for row in rows:
                 conn.execute(
-                    text("DELETE FROM tombstones WHERE entity = :e AND id = :i"), {"e": row.entity, "i": row.id}
+                    text(f"DELETE FROM {self._tombstone_table} WHERE entity = :e AND id = :i"),
+                    {"e": row.entity, "i": row.id},
                 )
             session.commit()
             conn = session.connection()
@@ -367,8 +373,8 @@ class Sync:
         while True:
             result = conn.execute(
                 text(
-                    "DELETE FROM applied_ops WHERE op_id IN "
-                    "(SELECT op_id FROM applied_ops WHERE applied_at < :c LIMIT :n)"
+                    f"DELETE FROM {self._ops_table} WHERE op_id IN "
+                    f"(SELECT op_id FROM {self._ops_table} WHERE applied_at < :c LIMIT :n)"
                 ),
                 {"c": ops_cutoff, "n": spec.prune_chunk},
             )
@@ -391,10 +397,10 @@ class Sync:
         session = session if session is not None else self._session()
         self.next_seq(session)  # makes sure the row exists
         session.execute(
-            text("UPDATE sync_state SET last_seq = last_seq + :j, pruned_below = last_seq + :j WHERE id = 1"),
+            text(f"UPDATE {self._state_table} SET last_seq = last_seq + :j, pruned_below = last_seq + :j WHERE id = 1"),
             {"j": RESYNC_JUMP},
         )
-        floor = session.execute(text("SELECT pruned_below FROM sync_state WHERE id = 1")).scalar()
+        floor = session.execute(text(f"SELECT pruned_below FROM {self._state_table} WHERE id = 1")).scalar()
         session.commit()
         return floor
 
@@ -561,7 +567,7 @@ class Sync:
             ).rowcount
             if not hit and entity.restamp_tombstone:
                 session.execute(
-                    text("UPDATE tombstones SET change_seq = :s WHERE entity = :e AND id = :i"),
+                    text(f"UPDATE {self._tombstone_table} SET change_seq = :s WHERE entity = :e AND id = :i"),
                     {"s": seq, "e": entity.name, "i": ident},
                 )
         conn = session.connection()

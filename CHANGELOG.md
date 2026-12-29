@@ -6,6 +6,13 @@ Release: move **Unreleased** to a dated version, bump `pyproject.toml` and
 
 ## Unreleased
 
+## 0.9.0 (2026-12-29)
+
+- `SyncSpec(table_prefix="")`: an app that already has a `sync_state`, `tombstones` or `applied_ops` table gives the
+  sync tables a prefix. The models get their own class names then, and `models_for(db, prefix)` is cached per `db` and
+  prefix. The default is empty: apps that sync today need no migration and no change. `register_sqlalchemy` keeps the
+  fixed names and raises `ValueError` for a prefix (KAMI-377).
+
 ## 0.8.2 (2026-12-25)
 
 - Sync feed: a pull from 0 that needed a second page never ended when the first page stopped below `pruned_below` (after

@@ -218,7 +218,13 @@ def mutations():
   use another one than the app's.
 - **Parent stamping** (`stamps_parents`): adding, changing or deleting the child restamps the parent. A child that
   leaves a `delete-orphan` collection has no parent any more: list that collection in the parent's `collections`.
-- Table names are fixed: `sync_state`, `tombstones`, `applied_ops`. Bulk `query.update()` / `query.delete()` and
+- **Table names**: `sync_state`, `tombstones`, `applied_ops`. An app that already has a table of one of these names
+  passes `SyncSpec(table_prefix="training_")` and gets `training_sync_state`, `training_tombstones` and
+  `training_applied_ops`, mapped to classes of their own, so its own `SyncState` class is no problem either
+  (`models_for(db, "training_")` returns them). Lower-case letters, digits and `_`. Add them in the app's migration.
+  Changing the prefix of an app that already syncs leaves the counter and tombstones in the old tables: move them in
+  the same migration. Flask-SQLAlchemy only.
+- Bulk `query.update()` / `query.delete()` and
   core `insert` / `update` / `delete` skip the flush listener. Write through the ORM, or call
   `sync.stamp(session, obj)` for each row a bulk update touched (same transaction, the caller commits). Deletes
   have no such helper: they go through the ORM.
@@ -260,7 +266,7 @@ sync = register_sqlalchemy(
   fails with `ValueError` if it is not there yet.
 - **No clashes**: the bookkeeping models live on the library's own registry and `MetaData`, so an app class or table
   such as `SyncState` / `sync_states` is no problem. They are created on `bind` and by any later
-  `Base.metadata.create_all`.
+  `Base.metadata.create_all`. Their table names are fixed; `table_prefix` is refused.
 - **Handlers** work on the getter's session and never commit.
 - Idempotent per base (`create_app` runs many times in tests); the first spec stays.
 - The routes are the same as above. A job without a request passes its session: `sync.prune(session)`.

@@ -12,6 +12,8 @@ from typing import Any
 ID_RE = re.compile(r"[0-9a-f]{32}")
 OP_ID_RE = re.compile(r"[0-9A-Fa-f-]{32,64}")
 ID_MESSAGE = "id must be a 32-character hex id"
+# Goes into SQL unquoted, and Postgres folds unquoted identifiers to lower case.
+TABLE_PREFIX_RE = re.compile(r"(?:[a-z][a-z0-9_]{0,29})?")
 
 # 4xx errors of the app's services are the op's fault and will never heal: reject. Everything else stays `failed`.
 DEFAULT_REJECTED_STATUS = {400: "invalid", 404: "gone", 409: "invalid"}
@@ -98,8 +100,13 @@ class SyncSpec:
     tombstone_days: int = 90
     applied_ops_days: int = 30
     prune_chunk: int = 500
+    # Put in front of the bookkeeping table names, for an app that already uses one of them ('training_' gives
+    # training_sync_state, training_tombstones, training_applied_ops). Flask-SQLAlchemy only.
+    table_prefix: str = ""
 
     def __post_init__(self) -> None:
+        if not TABLE_PREFIX_RE.fullmatch(self.table_prefix):
+            raise ValueError("sync spec: table_prefix must be lower-case letters, digits and _ (a letter first, max 30)")
         names = [e.name for e in self.entities]
         keys = [e.feed_key for e in self.entities]
         models = [e.model for e in self.entities]

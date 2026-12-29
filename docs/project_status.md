@@ -1,9 +1,10 @@
 # Project Status: kami-flask
 
-> Last updated: 2026-12-25
+> Last updated: 2026-12-29
 
 ## Now
 
+- **v0.9.0** (2026-12-29): the sync tables can carry a prefix (`SyncSpec(table_prefix=...)`), for Vitals, KAMI-377.
 - **v0.8.2** (2026-12-25): a paged pull from 0 no longer loops on 410 after a prune or `force_resync`.
 - **v0.8.1** (2026-12-20): `upgrade_or_stamp` recovers after a failed first upgrade on SQLite.
 - **v0.8.0** (2026-12-13): Postgres foundations, KAMI-178.

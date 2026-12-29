@@ -21,6 +21,8 @@ from kami_flask.sync import (
 )
 
 db = SQLAlchemy()
+# test_sync_prefix.py loads this module a second time with a prefix already set.
+PREFIX = globals().get("PREFIX", "")
 
 
 def new_id() -> str:
@@ -117,6 +119,7 @@ SPEC = SyncSpec(
     stamps_parents=(StampsParent(Part, "item", ("name",)),),
     context=lambda: {"calls": []},
     max_mutations=5,
+    table_prefix=PREFIX,
 )
 sync = register(db, SPEC)
 
@@ -155,10 +158,12 @@ def seq_of(obj):
 
 def test_register_is_idempotent_and_models_are_cached():
     assert register(db, SPEC) is sync
-    assert models_for(db) is models_for(db)
-    assert models_for(db).Tombstone.__tablename__ == "tombstones"
-    assert models_for(db).SyncState.__tablename__ == "sync_state"
-    assert models_for(db).AppliedOp.__tablename__ == "applied_ops"
+    models = models_for(db, PREFIX)
+    assert models_for(db, PREFIX) is models
+    assert sync.models is models
+    assert models.Tombstone.__tablename__ == f"{PREFIX}tombstones"
+    assert models.SyncState.__tablename__ == f"{PREFIX}sync_state"
+    assert models.AppliedOp.__tablename__ == f"{PREFIX}applied_ops"
 
 
 def test_spec_rejects_duplicate_names_and_reserved_feed_key():
@@ -218,7 +223,7 @@ def test_deleting_a_parent_tombstones_children_that_were_not_loaded(app):
     else:
         db.session.execute(text("PRAGMA foreign_keys=OFF"))
     db.session.commit()
-    tombs = {(t.entity, t.id) for t in models_for(db).Tombstone.query.all()}
+    tombs = {(t.entity, t.id) for t in models_for(db, PREFIX).Tombstone.query.all()}
     assert tombs == {("box", box_id), ("item", item_id)}
 
 
@@ -232,7 +237,7 @@ def test_child_deleted_with_its_parent_gets_no_own_tombstone(app):
     db.session.delete(item)
     db.session.delete(box)
     db.session.commit()
-    tombs = {(t.entity, t.id) for t in models_for(db).Tombstone.query.all()}
+    tombs = {(t.entity, t.id) for t in models_for(db, PREFIX).Tombstone.query.all()}
     assert ("box", box.id) in tombs
     assert ("item", item.id) in tombs  # from tombstone_children, once (parent covers the child's own)
     assert len(tombs) == 2
@@ -245,10 +250,10 @@ def test_recreating_a_deleted_id_removes_its_tombstone(app):
     bid = box.id
     db.session.delete(box)
     db.session.commit()
-    assert models_for(db).Tombstone.query.count() == 1
+    assert models_for(db, PREFIX).Tombstone.query.count() == 1
     db.session.add(Box(id=bid, title="again"))
     db.session.commit()
-    assert models_for(db).Tombstone.query.count() == 0
+    assert models_for(db, PREFIX).Tombstone.query.count() == 0
 
 
 def test_feed_pages_merge_entities_and_tombstones_in_seq_order(app):
@@ -300,15 +305,15 @@ def test_prune_raises_pruned_below_and_410s_older_cursors(app):
     db.session.commit()
     db.session.delete(gone)
     db.session.commit()
-    tomb = models_for(db).Tombstone.query.one()
+    tomb = models_for(db, PREFIX).Tombstone.query.one()
     tomb.deleted_at = utcnow() - timedelta(days=91)
-    models_for(db).AppliedOp.query.delete()
-    db.session.add(models_for(db).AppliedOp(op_id="old", applied_at=utcnow() - timedelta(days=31)))
-    db.session.add(models_for(db).AppliedOp(op_id="new"))
+    models_for(db, PREFIX).AppliedOp.query.delete()
+    db.session.add(models_for(db, PREFIX).AppliedOp(op_id="old", applied_at=utcnow() - timedelta(days=31)))
+    db.session.add(models_for(db, PREFIX).AppliedOp(op_id="new"))
     db.session.commit()
     seq = tomb.change_seq
     assert sync.prune(db.session) == {"tombstones": 1, "appliedOps": 1}
-    assert db.session.get(models_for(db).SyncState, 1).pruned_below == seq
+    assert db.session.get(models_for(db, PREFIX).SyncState, 1).pruned_below == seq
     assert c.get("/changes?since=1").status_code == 410
     assert c.get(f"/changes?since={seq}").status_code == 200
 
@@ -318,7 +323,7 @@ def test_force_resync_jumps_the_counter(app):
     db.session.add(Box(title="a"))
     db.session.commit()
     floor = sync.force_resync(db.session)
-    state = db.session.get(models_for(db).SyncState, 1)
+    state = db.session.get(models_for(db, PREFIX).SyncState, 1)
     assert floor == state.pruned_below == state.last_seq and floor > 1_000_000
     assert c.get("/changes?since=1").status_code == 410
     assert c.get("/changes").get_json()["cursor"] == floor  # a full pull ends exactly at the floor
@@ -346,7 +351,7 @@ def test_a_paged_pull_from_zero_survives_a_floor_above_its_first_page(app, limit
         db.session.commit()
     db.session.delete(Box.query.filter_by(title="gone").one())
     db.session.commit()
-    models_for(db).Tombstone.query.one().deleted_at = utcnow() - timedelta(days=91)
+    models_for(db, PREFIX).Tombstone.query.one().deleted_at = utcnow() - timedelta(days=91)
     db.session.commit()
     sync.prune(db.session)  # the floor is now above every row
 
@@ -399,7 +404,7 @@ def test_mutations_statuses_and_duplicates(app):
     result = c.post("/mutations", json=body).get_json()
     assert result["results"] == [{"opId": op, "status": "applied"}]
     assert db.session.get(Item, item_id).label == "x"
-    assert result["cursor"] == db.session.get(models_for(db).SyncState, 1).last_seq
+    assert result["cursor"] == db.session.get(models_for(db, PREFIX).SyncState, 1).last_seq
     again = c.post("/mutations", json=body).get_json()
     assert again["results"] == [{"opId": op, "status": "duplicate"}]
 
@@ -451,7 +456,7 @@ def test_failed_stops_the_batch_and_hides_the_error(app):
     results = c.post("/mutations", json={"mutations": [boom, after]}).get_json()["results"]
     assert [r["status"] for r in results] == ["failed"]
     assert "secret" not in str(results)
-    assert db.session.get(models_for(db).AppliedOp, boom["opId"]) is None  # retried later
+    assert db.session.get(models_for(db, PREFIX).AppliedOp, boom["opId"]) is None  # retried later
     # A status outside rejected_status (418) is temporary too.
     teapot = mut("item", "create", new_id(), {"boxId": box.id, "label": "teapot"})
     assert c.post("/mutations", json={"mutations": [teapot]}).get_json()["results"][0]["status"] == "failed"
@@ -482,7 +487,7 @@ def test_delete_through_a_mutation_writes_a_tombstone(app):
     item_id = item.id
     out = c.post("/mutations", json={"mutations": [mut("item", "delete", item_id)]}).get_json()
     assert out["results"][0]["status"] == "applied"
-    assert db.session.get(models_for(db).Tombstone, ("item", item_id)) is not None
+    assert db.session.get(models_for(db, PREFIX).Tombstone, ("item", item_id)) is not None
 
 
 def test_request_level_errors(app):
